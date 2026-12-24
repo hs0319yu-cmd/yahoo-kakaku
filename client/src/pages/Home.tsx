@@ -29,9 +29,13 @@ const num = (v: unknown) => {
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 };
-const yen = (v: unknown) => {\n  const n = num(v);\n  return n === null ? null : Math.trunc(n);\n};\nconst money = (v: unknown) => {
+const yen = (v: unknown) => {
   const n = num(v);
-  return n === null ? "—" : `¥${n.toLocaleString("ja-JP", { maximumFractionDigits: 0 })}`;
+  return n === null ? null : Math.trunc(n);
+};
+const money = (v: unknown) => {
+  const n = num(v);
+  return n === null ? "—" : `¥${Math.trunc(n).toLocaleString("ja-JP")}`;
 };
 const rate = (v: unknown) => {
   const n = num(v);
@@ -47,13 +51,13 @@ const isPriceChanged = (p: Product) =>
 const calculateProduct = (p: Product, rateValue: number, recalculateExpense = true): Product => {
   const price = num(p.price);
   if (price === null) return p;
-  const expense = recalculateExpense ? price * rateValue : (num(p.expense) ?? 0);
+  const expense = yen(recalculateExpense ? price * rateValue : (num(p.expense) ?? 0)) ?? 0;
   const purchase = num(p.purchaseCost) ?? 0;
   const purchaseExpense = num(p.purchaseExpense) ?? 0;
   const shipping = num(p.shipping) ?? 0;
   const packing = num(p.packing) ?? 0;
-  const profit = price - expense - purchase - purchaseExpense - shipping - packing;
-  const grossProfit = price - purchase - purchaseExpense;
+  const profit = Math.trunc(price - expense - purchase - purchaseExpense - shipping - packing);
+  const grossProfit = Math.trunc(price - purchase - purchaseExpense);
   return {
     ...p,
     expense,
