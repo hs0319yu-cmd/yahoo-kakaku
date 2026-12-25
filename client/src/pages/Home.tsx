@@ -155,6 +155,8 @@ export default function Home() {
   const [page, setPage] = useState(1);
   const [importName, setImportName] = useState("元データ");
   const [expenseRate, setExpenseRate] = useState("0.25");
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [newProduct, setNewProduct] = useState({ supplier: "", code: "", name: "", listPrice: "", price: "", purchaseCost: "", yahooCode: "" });
   const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => {
     try { const saved = localStorage.getItem("yahoo-item-visible-columns-v1"); if (saved) return { ...Object.fromEntries(tableColumns.map(([key]) => [key, true])), ...JSON.parse(saved) }; } catch {}
     return Object.fromEntries(tableColumns.map(([key]) => [key, true])) as Record<ColumnKey, boolean>;
@@ -239,6 +241,31 @@ export default function Home() {
       if (key === "expense") return calculateProduct(next, num(expenseRate) ?? 0.25, false);
       return recalculateKeys.includes(key) ? calculateProduct(next, num(expenseRate) ?? 0.25) : next;
     }));
+  const addProduct = () => {
+    if (!newProduct.name.trim() && !newProduct.code.trim()) {
+      toast.error("商品名または商品コードを入力してください");
+      return;
+    }
+    const price = yen(newProduct.price);
+    const nextId = products.reduce((max, p) => Math.max(max, Number(p.id) || 0), 0) + 1;
+    const product: Product = {
+      id: nextId, supplier: newProduct.supplier.trim() || "未設定",
+      code: newProduct.code.trim(), name: newProduct.name.trim(),
+      price, originalPrice: price, listPrice: yen(newProduct.listPrice),
+      purchaseCost: yen(newProduct.purchaseCost), purchaseExpense: 0,
+      expense: 0, shipping: 0, packing: 0, profit: null, profitRate: null,
+      grossProfit: null, grossProfitRate: null, yahooCode: newProduct.yahooCode.trim(),
+      selected: false,
+    };
+    const calculated = calculateProduct(product, num(expenseRate) ?? 0.25);
+    setProducts(ps => [...ps, calculated]);
+    setQuery(""); setSupplier("すべて"); setStatus("すべて");
+    setPage(Math.max(1, Math.ceil((products.length + 1) / pageSize)));
+    setNewProduct({ supplier: "", code: "", name: "", listPrice: "", price: "", purchaseCost: "", yahooCode: "" });
+    setShowAddForm(false);
+    toast.success("新しい商品を追加しました");
+  };
+
   const updateExpenseRate = (value: string) => {
     setExpenseRate(value);
     const nextRate = num(value);
@@ -311,9 +338,20 @@ export default function Home() {
       <div className="side-note"><span className="dot"/>作業データ<br/><b>{products.length.toLocaleString()}件</b></div>
     </aside>
     <main className="workspace">
-      <header className="topbar"><div><div className="eyebrow">商品管理 / INVENTORY</div><h1>商品一覧</h1><p>登録前に、抜け漏れを確認。</p></div><div className="top-actions"><input ref={inputRef} type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden onChange={handleFile}/><button className="button secondary" onClick={() => inputRef.current?.click()}><Upload size={16}/> 値上げExcelを比較</button><button className="button primary" onClick={download}><Download size={16}/> Yahoo!用CSVを出力</button></div></header>
+      <header className="topbar"><div><div className="eyebrow">商品管理 / INVENTORY</div><h1>商品一覧</h1><p>登録前に、抜け漏れを確認。</p></div><div className="top-actions"><input ref={inputRef} type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden onChange={handleFile}/><button className="button secondary" onClick={() => inputRef.current?.click()}><Upload size={16}/> 値上げExcelを比較</button><button className="button secondary" onClick={() => setShowAddForm(v => !v)}>＋ 商品を手動追加</button><button className="button primary" onClick={download}><Download size={16}/> Yahoo!用CSVを出力</button></div></header>
       <section className="summary"><div><span>取込ファイル</span><b className="file-label">{importName}</b></div><div><span>全商品</span><b>{products.length.toLocaleString()}<small> 件</small></b></div><div><span>表示中</span><b>{filtered.length.toLocaleString()}<small> 件</small></b></div><div><span>価格変更・出力対象</span><b className="teal">{changedSelected.length.toLocaleString()}<small> 件</small></b></div><div><span>確認が必要</span><b className={missing.length ? "warning" : "ok"}>{missing.length.toLocaleString()}<small> 件</small></b></div></section>
       <section className="toolbar"><div className="searchbox"><Search size={17}/><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="商品コード・商品名・仕入先を検索"/></div><select value={supplier} onChange={e => { setSupplier(e.target.value); setPage(1); }}>{suppliers.map(s => <option key={s}>{s}</option>)}</select><select value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option>すべて</option><option>選択中</option><option>未選択</option><option>CSV出力予定</option></select><label className="check-filter"><input type="checkbox" checked={onlyYahoo} onChange={e => { setOnlyYahoo(e.target.checked); setPage(1); }}/><Check size={15}/> Yahoo!商品コードあり</label><label className="check-filter"><input type="checkbox" checked={onlyMissing} onChange={e => { setOnlyMissing(e.target.checked); setPage(1); }}/><Filter size={15}/> 未設定だけ</label><label className="rate-field">経費率<input type="number" min="0" max="1" step="0.01" value={expenseRate} onChange={e => updateExpenseRate(e.target.value)}/></label></section>
+      {showAddForm && <section className="toolbar" style={{ flexWrap: "wrap", alignItems: "end", gap: "10px" }}>
+        <label>仕入先<input value={newProduct.supplier} placeholder="仕入先" onChange={e => setNewProduct(p => ({ ...p, supplier: e.target.value }))}/></label>
+        <label>商品コード<input value={newProduct.code} placeholder="商品コード" onChange={e => setNewProduct(p => ({ ...p, code: e.target.value }))}/></label>
+        <label>商品名<input value={newProduct.name} placeholder="商品名" onChange={e => setNewProduct(p => ({ ...p, name: e.target.value }))}/></label>
+        <label>定価<input type="number" value={newProduct.listPrice} placeholder="0" onChange={e => setNewProduct(p => ({ ...p, listPrice: e.target.value }))}/></label>
+        <label>販売価格<input type="number" value={newProduct.price} placeholder="0" onChange={e => setNewProduct(p => ({ ...p, price: e.target.value }))}/></label>
+        <label>仕入価格<input type="number" value={newProduct.purchaseCost} placeholder="0" onChange={e => setNewProduct(p => ({ ...p, purchaseCost: e.target.value }))}/></label>
+        <label>Yahoo!商品コード<input value={newProduct.yahooCode} placeholder="Yahoo!コード" onChange={e => setNewProduct(p => ({ ...p, yahooCode: e.target.value }))}/></label>
+        <button className="button primary" onClick={addProduct}>商品を追加</button>
+        <button className="button secondary" onClick={() => setShowAddForm(false)}>閉じる</button>
+      </section>}
       <div className="table-meta"><div><b>{supplier}</b> の商品 <span>・ {filtered.length.toLocaleString()}件</span></div><div className="table-actions"><details className="column-picker"><summary>列の表示・非表示</summary><div className="column-picker-menu">{tableColumns.map(([key, label]) => <label key={key}><input type="checkbox" checked={showColumn(key)} onChange={e => toggleColumn(key, e.target.checked)}/>{label}</label>)}</div></details><button className="text-button" onClick={() => selectVisible(true)}><Check size={15}/>表示中をすべて選択</button><button className="text-button" onClick={() => selectVisible(false)}><X size={15}/>選択解除</button></div></div>
       <div className="table-wrap"><table><thead><tr><th className="select-col"><input type="checkbox" checked={visible.length > 0 && visible.every(p => p.selected)} onChange={e => selectVisible(e.target.checked)}/></th>{showColumn("supplier") && <th>仕入先</th>}{showColumn("code") && <th>商品コード</th>}{showColumn("name") && <th>商品名</th>}{showColumn("listPrice") && <th>定価</th>}{showColumn("price") && <th>販売価格</th>}{showColumn("purchaseCost") && <th>仕入価格</th>}{showColumn("purchaseExpense") && <th>仕入経費</th>}{showColumn("expense") && <th>経費</th>}{showColumn("shipping") && <th>送料</th>}{showColumn("packing") && <th>梱包費用</th>}{showColumn("profit") && <th>利益</th>}{showColumn("profitRate") && <th>利益率</th>}{showColumn("grossProfit") && <th>粗利</th>}{showColumn("grossProfitRate") && <th>粗利益率</th>}{showColumn("yahooCode") && <th>Yahoo!商品コード</th>}{showColumn("productStatus") && <th>状態</th>}<th></th></tr></thead><tbody>{visible.map(p => <tr key={p.id} className={p.selected ? "selected-row" : ""}><td><input type="checkbox" checked={p.selected} onChange={e => update(p.id, "selected", e.target.checked)}/></td>{showColumn("supplier") && <td><span className="supplier-pill">{p.supplier}</span></td>}{showColumn("code") && <td><EditableValue value={p.code} onChange={v => update(p.id, "code", v)} className="mono"/></td>}{showColumn("name") && <td><input className="inline-input name-input" value={p.name} onChange={e => update(p.id, "name", e.target.value)}/></td>}{showColumn("listPrice") && <td><EditableValue value={p.listPrice} onChange={v => update(p.id, "listPrice", v)}/></td>}{showColumn("price") && <td><EditableValue value={p.price} onChange={v => update(p.id, "price", v)} className="price-input"/></td>}{showColumn("purchaseCost") && <td><EditableValue value={p.purchaseCost} onChange={v => update(p.id, "purchaseCost", v)}/></td>}{showColumn("purchaseExpense") && <td><EditableValue value={p.purchaseExpense} onChange={v => update(p.id, "purchaseExpense", v)}/></td>}{showColumn("expense") && <td><EditableValue value={p.expense} onChange={v => update(p.id, "expense", v)}/></td>}{showColumn("shipping") && <td><EditableValue value={p.shipping} onChange={v => update(p.id, "shipping", v)}/></td>}{showColumn("packing") && <td><EditableValue value={p.packing} onChange={v => update(p.id, "packing", v)}/></td>}{showColumn("profit") && <td><EditableValue value={p.profit} onChange={v => update(p.id, "profit", v)}/></td>}{showColumn("profitRate") && <td><EditableValue value={p.profitRate} onChange={v => update(p.id, "profitRate", v)} className="rate"/></td>}{showColumn("grossProfit") && <td><EditableValue value={p.grossProfit} onChange={v => update(p.id, "grossProfit", v)}/></td>}{showColumn("grossProfitRate") && <td><EditableValue value={p.grossProfitRate} onChange={v => update(p.id, "grossProfitRate", v)} className="rate"/></td>}{showColumn("yahooCode") && <td><input className={`inline-input code-input ${!p.yahooCode ? "empty" : ""}`} value={p.yahooCode} onChange={e => update(p.id, "yahooCode", e.target.value)} placeholder="Yahoo!コードを入力"/></td>}{showColumn("productStatus") && <td>{!p.yahooCode || !p.price ? <span className="status warn">要確認</span> : <span className="status ready">準備OK</span>}</td>}<td><ChevronDown size={16} className="row-more"/></td></tr>)}{!visible.length && <tr><td colSpan={18} className="empty-state">条件に一致する商品がありません。</td></tr>}</tbody></table></div>
       <div className="footer"><span>{filtered.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, filtered.length)} / {filtered.length.toLocaleString()}件</span><div className="pagination"><button disabled={page === 1} onClick={() => setPage(p => p - 1)}>前へ</button><span>{page} / {pages}</span><button disabled={page === pages} onClick={() => setPage(p => p + 1)}>次へ</button></div></div>
