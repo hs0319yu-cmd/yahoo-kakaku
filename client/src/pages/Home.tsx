@@ -86,6 +86,9 @@ function EditableValue({ value, onChange, className = "" }: { value: unknown; on
     if (Number.isFinite(parsed)) onChange(String(Math.trunc(parsed)));
   }} />;
 }
+const tableColumns = [["supplier","仕入先"],["code","商品コード"],["name","商品名"],["listPrice","定価"],["price","販売価格"],["purchaseCost","仕入価格"],["purchaseExpense","仕入経費"],["expense","経費"],["shipping","送料"],["packing","梱包費用"],["profit","利益"],["profitRate","利益率"],["grossProfit","粗利"],["grossProfitRate","粗利益率"],["yahooCode","Yahoo!商品コード"],["productStatus","状態"]] as const;
+type ColumnKey = typeof tableColumns[number][0];
+
 const fieldIndex = (headers: string[], terms: string[]) =>
   headers.findIndex(h => terms.some(t => h.includes(t)));
 
@@ -152,6 +155,16 @@ export default function Home() {
   const [page, setPage] = useState(1);
   const [importName, setImportName] = useState("元データ");
   const [expenseRate, setExpenseRate] = useState("0.25");
+  const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => {
+    try { const saved = localStorage.getItem("yahoo-item-visible-columns-v1"); if (saved) return { ...Object.fromEntries(tableColumns.map(([key]) => [key, true])), ...JSON.parse(saved) }; } catch {}
+    return Object.fromEntries(tableColumns.map(([key]) => [key, true])) as Record<ColumnKey, boolean>;
+  });
+  const showColumn = (key: ColumnKey) => visibleColumns[key] !== false;
+  const toggleColumn = (key: ColumnKey, checked: boolean) => setVisibleColumns(current => {
+    const next = { ...current, [key]: checked };
+    try { localStorage.setItem("yahoo-item-visible-columns-v1", JSON.stringify(next)); } catch {}
+    return next;
+  });
   const inputRef = useRef<HTMLInputElement>(null);
   const pageSize = 12;
 
@@ -206,7 +219,8 @@ export default function Home() {
     const hasYahooCode = !onlyYahoo || Boolean(p.yahooCode.trim());
     const st = status === "すべて" ||
       (status === "選択中" && p.selected) ||
-      (status === "未選択" && !p.selected);
+      (status === "未選択" && !p.selected) ||
+      (status === "CSV出力予定" && p.selected);
     return hit && (supplier === "すべて" || p.supplier === supplier) && missing && hasYahooCode && st;
   }), [products, query, supplier, onlyMissing, onlyYahoo, status]);
 
@@ -214,7 +228,7 @@ export default function Home() {
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
   const selected = products.filter(p => p.selected);
   const changedSelected = selected.filter(isPriceChanged);
-  const exportableChanged = changedSelected.filter(p => p.yahooCode.trim() && p.price);
+  const exportableSelected = selected.filter(p => p.yahooCode.trim() && num(p.price) !== null);
   const missing = changedSelected.filter(p => !p.name || !p.price || !p.yahooCode.trim());
 
   const update = (id: number, key: keyof Product, value: any) =>
@@ -274,24 +288,10 @@ export default function Home() {
   };
 
   const download = () => {
-    if (!selected.length) {
-      toast.error("出力対象を1件以上選択してください");
-      return;
-    }
-    if (!changedSelected.length) {
-      toast.error("価格を変更した商品が選択されていません");
-      return;
-    }
-    if (!exportableChanged.length) {
-      toast.error("Yahoo!商品コードと価格がある変更商品がありません");
-      return;
-    }
-    const exportRows = exportableChanged.flatMap(p =>
-      splitYahooCodes(p.yahooCode).map(code => [code, String(num(p.price) ?? 0)]),
-    );
-    const lines = [["code", "price"], ...exportRows].map(row =>
-      row.map(v => `"${String(v ?? "").replaceAll('"', '""')}"`).join(","),
-    );
+    if (!selected.length) { toast.error("CSV出力する商品をチェックしてください"); return; }
+    if (!exportableSelected.length) { toast.error("選択商品のYahoo!商品コードと販売価格を確認してください"); return; }
+    const exportRows = exportableSelected.flatMap(p => splitYahooCodes(p.yahooCode).map(code => [code, String(num(p.price) ?? 0)]));
+    const lines = [["code", "price"], ...exportRows].map(row => row.map(v => `"${String(v ?? "").replaceAll('"', '""')}"`).join(","));
     const utf8 = Array.from(new TextEncoder().encode(lines.join("\r\n")));
     const sjis = Encoding.convert(utf8, { to: "SJIS", from: "UTF8", type: "array" });
     const blob = new Blob([new Uint8Array(sjis)], { type: "text/csv;charset=shift_jis" });
@@ -300,8 +300,8 @@ export default function Home() {
     a.download = `yahoo_item_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
-    const skipped = changedSelected.length - exportableChanged.length;
-    toast.success(`${exportRows.length}行をYahoo!用CSV（Shift-JIS）に出力しました${skipped ? `（コードなし等${skipped}件は除外）` : ""}`);
+    const skipped = selected.length - exportableSelected.length;
+    toast.success(`${exportRows.length}行をYahoo!用CSV（Shift-JIS）に出力しました${skipped ? `（コード・価格未設定の${skipped}件は除外）` : ""}`);
   };
 
   return <div className="app-shell">
@@ -313,11 +313,11 @@ export default function Home() {
     <main className="workspace">
       <header className="topbar"><div><div className="eyebrow">商品管理 / INVENTORY</div><h1>商品一覧</h1><p>登録前に、抜け漏れを確認。</p></div><div className="top-actions"><input ref={inputRef} type="file" accept=".xlsx,.xls,.xlsm,.csv" hidden onChange={handleFile}/><button className="button secondary" onClick={() => inputRef.current?.click()}><Upload size={16}/> 値上げExcelを比較</button><button className="button primary" onClick={download}><Download size={16}/> Yahoo!用CSVを出力</button></div></header>
       <section className="summary"><div><span>取込ファイル</span><b className="file-label">{importName}</b></div><div><span>全商品</span><b>{products.length.toLocaleString()}<small> 件</small></b></div><div><span>表示中</span><b>{filtered.length.toLocaleString()}<small> 件</small></b></div><div><span>価格変更・出力対象</span><b className="teal">{changedSelected.length.toLocaleString()}<small> 件</small></b></div><div><span>確認が必要</span><b className={missing.length ? "warning" : "ok"}>{missing.length.toLocaleString()}<small> 件</small></b></div></section>
-      <section className="toolbar"><div className="searchbox"><Search size={17}/><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="商品コード・商品名・仕入先を検索"/></div><select value={supplier} onChange={e => { setSupplier(e.target.value); setPage(1); }}>{suppliers.map(s => <option key={s}>{s}</option>)}</select><select value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option>すべて</option><option>選択中</option><option>未選択</option></select><label className="check-filter"><input type="checkbox" checked={onlyYahoo} onChange={e => { setOnlyYahoo(e.target.checked); setPage(1); }}/><Check size={15}/> Yahoo!商品コードあり</label><label className="check-filter"><input type="checkbox" checked={onlyMissing} onChange={e => { setOnlyMissing(e.target.checked); setPage(1); }}/><Filter size={15}/> 未設定だけ</label><label className="rate-field">経費率<input type="number" min="0" max="1" step="0.01" value={expenseRate} onChange={e => updateExpenseRate(e.target.value)}/></label></section>
-      <div className="table-meta"><div><b>{supplier}</b> の商品 <span>・ {filtered.length.toLocaleString()}件</span></div><div className="table-actions"><button className="text-button" onClick={() => selectVisible(true)}><Check size={15}/>表示中をすべて選択</button><button className="text-button" onClick={() => selectVisible(false)}><X size={15}/>選択解除</button></div></div>
-      <div className="table-wrap"><table><thead><tr><th className="select-col"><input type="checkbox" checked={visible.length > 0 && visible.every(p => p.selected)} onChange={e => selectVisible(e.target.checked)}/></th><th>仕入先</th><th>商品コード</th><th>商品名</th><th>定価</th><th>販売価格</th><th>仕入価格</th><th>仕入経費</th><th>経費</th><th>送料</th><th>梱包費用</th><th>利益</th><th>利益率</th><th>粗利</th><th>粗利益率</th><th>Yahoo!商品コード</th><th>状態</th><th></th></tr></thead><tbody>{visible.map(p => <tr key={p.id} className={p.selected ? "selected-row" : ""}><td><input type="checkbox" checked={p.selected} onChange={e => update(p.id, "selected", e.target.checked)}/></td><td><span className="supplier-pill">{p.supplier}</span></td><td><EditableValue value={p.code} onChange={v => update(p.id, "code", v)} className="mono"/></td><td><input className="inline-input name-input" value={p.name} onChange={e => update(p.id, "name", e.target.value)}/></td><td><EditableValue value={p.listPrice} onChange={v => update(p.id, "listPrice", v)}/></td><td><EditableValue value={p.price} onChange={v => update(p.id, "price", v)} className="price-input"/></td><td><EditableValue value={p.purchaseCost} onChange={v => update(p.id, "purchaseCost", v)}/></td><td><EditableValue value={p.purchaseExpense} onChange={v => update(p.id, "purchaseExpense", v)}/></td><td><EditableValue value={p.expense} onChange={v => update(p.id, "expense", v)}/></td><td><EditableValue value={p.shipping} onChange={v => update(p.id, "shipping", v)}/></td><td><EditableValue value={p.packing} onChange={v => update(p.id, "packing", v)}/></td><td><EditableValue value={p.profit} onChange={v => update(p.id, "profit", v)}/></td><td><EditableValue value={p.profitRate} onChange={v => update(p.id, "profitRate", v)} className="rate"/></td><td><EditableValue value={p.grossProfit} onChange={v => update(p.id, "grossProfit", v)}/></td><td><EditableValue value={p.grossProfitRate} onChange={v => update(p.id, "grossProfitRate", v)} className="rate"/></td><td><input className={`inline-input code-input ${!p.yahooCode ? "empty" : ""}`} value={p.yahooCode} onChange={e => update(p.id, "yahooCode", e.target.value)} placeholder="Yahoo!コードを入力"/></td><td>{!p.yahooCode || !p.price ? <span className="status warn">要確認</span> : <span className="status ready">準備OK</span>}</td><td><ChevronDown size={16} className="row-more"/></td></tr>)}{!visible.length && <tr><td colSpan={18} className="empty-state">条件に一致する商品がありません。</td></tr>}</tbody></table></div>
+      <section className="toolbar"><div className="searchbox"><Search size={17}/><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="商品コード・商品名・仕入先を検索"/></div><select value={supplier} onChange={e => { setSupplier(e.target.value); setPage(1); }}>{suppliers.map(s => <option key={s}>{s}</option>)}</select><select value={status} onChange={e => { setStatus(e.target.value); setPage(1); }}><option>すべて</option><option>選択中</option><option>未選択</option><option>CSV出力予定</option></select><label className="check-filter"><input type="checkbox" checked={onlyYahoo} onChange={e => { setOnlyYahoo(e.target.checked); setPage(1); }}/><Check size={15}/> Yahoo!商品コードあり</label><label className="check-filter"><input type="checkbox" checked={onlyMissing} onChange={e => { setOnlyMissing(e.target.checked); setPage(1); }}/><Filter size={15}/> 未設定だけ</label><label className="rate-field">経費率<input type="number" min="0" max="1" step="0.01" value={expenseRate} onChange={e => updateExpenseRate(e.target.value)}/></label></section>
+      <div className="table-meta"><div><b>{supplier}</b> の商品 <span>・ {filtered.length.toLocaleString()}件</span></div><div className="table-actions"><details className="column-picker"><summary>列の表示・非表示</summary><div className="column-picker-menu">{tableColumns.map(([key, label]) => <label key={key}><input type="checkbox" checked={showColumn(key)} onChange={e => toggleColumn(key, e.target.checked)}/>{label}</label>)}</div></details><button className="text-button" onClick={() => selectVisible(true)}><Check size={15}/>表示中をすべて選択</button><button className="text-button" onClick={() => selectVisible(false)}><X size={15}/>選択解除</button></div></div>
+      <div className="table-wrap"><table><thead><tr><th className="select-col"><input type="checkbox" checked={visible.length > 0 && visible.every(p => p.selected)} onChange={e => selectVisible(e.target.checked)}/></th>{showColumn("supplier") && <th>仕入先</th>}{showColumn("code") && <th>商品コード</th>}{showColumn("name") && <th>商品名</th>}{showColumn("listPrice") && <th>定価</th>}{showColumn("price") && <th>販売価格</th>}{showColumn("purchaseCost") && <th>仕入価格</th>}{showColumn("purchaseExpense") && <th>仕入経費</th>}{showColumn("expense") && <th>経費</th>}{showColumn("shipping") && <th>送料</th>}{showColumn("packing") && <th>梱包費用</th>}{showColumn("profit") && <th>利益</th>}{showColumn("profitRate") && <th>利益率</th>}{showColumn("grossProfit") && <th>粗利</th>}{showColumn("grossProfitRate") && <th>粗利益率</th>}{showColumn("yahooCode") && <th>Yahoo!商品コード</th>}{showColumn("productStatus") && <th>状態</th>}<th></th></tr></thead><tbody>{visible.map(p => <tr key={p.id} className={p.selected ? "selected-row" : ""}><td><input type="checkbox" checked={p.selected} onChange={e => update(p.id, "selected", e.target.checked)}/></td>{showColumn("supplier") && <td><span className="supplier-pill">{p.supplier}</span></td>}{showColumn("code") && <td><EditableValue value={p.code} onChange={v => update(p.id, "code", v)} className="mono"/></td>}{showColumn("name") && <td><input className="inline-input name-input" value={p.name} onChange={e => update(p.id, "name", e.target.value)}/></td>}{showColumn("listPrice") && <td><EditableValue value={p.listPrice} onChange={v => update(p.id, "listPrice", v)}/></td>}{showColumn("price") && <td><EditableValue value={p.price} onChange={v => update(p.id, "price", v)} className="price-input"/></td>}{showColumn("purchaseCost") && <td><EditableValue value={p.purchaseCost} onChange={v => update(p.id, "purchaseCost", v)}/></td>}{showColumn("purchaseExpense") && <td><EditableValue value={p.purchaseExpense} onChange={v => update(p.id, "purchaseExpense", v)}/></td>}{showColumn("expense") && <td><EditableValue value={p.expense} onChange={v => update(p.id, "expense", v)}/></td>}{showColumn("shipping") && <td><EditableValue value={p.shipping} onChange={v => update(p.id, "shipping", v)}/></td>}{showColumn("packing") && <td><EditableValue value={p.packing} onChange={v => update(p.id, "packing", v)}/></td>}{showColumn("profit") && <td><EditableValue value={p.profit} onChange={v => update(p.id, "profit", v)}/></td>}{showColumn("profitRate") && <td><EditableValue value={p.profitRate} onChange={v => update(p.id, "profitRate", v)} className="rate"/></td>}{showColumn("grossProfit") && <td><EditableValue value={p.grossProfit} onChange={v => update(p.id, "grossProfit", v)}/></td>}{showColumn("grossProfitRate") && <td><EditableValue value={p.grossProfitRate} onChange={v => update(p.id, "grossProfitRate", v)} className="rate"/></td>}{showColumn("yahooCode") && <td><input className={`inline-input code-input ${!p.yahooCode ? "empty" : ""}`} value={p.yahooCode} onChange={e => update(p.id, "yahooCode", e.target.value)} placeholder="Yahoo!コードを入力"/></td>}{showColumn("productStatus") && <td>{!p.yahooCode || !p.price ? <span className="status warn">要確認</span> : <span className="status ready">準備OK</span>}</td>}<td><ChevronDown size={16} className="row-more"/></td></tr>)}{!visible.length && <tr><td colSpan={18} className="empty-state">条件に一致する商品がありません。</td></tr>}</tbody></table></div>
       <div className="footer"><span>{filtered.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, filtered.length)} / {filtered.length.toLocaleString()}件</span><div className="pagination"><button disabled={page === 1} onClick={() => setPage(p => p - 1)}>前へ</button><span>{page} / {pages}</span><button disabled={page === pages} onClick={() => setPage(p => p + 1)}>次へ</button></div></div>
-      <div className="csv-note"><div className="note-icon">i</div><div><b>Yahoo! CSVについて</b><p>ヘッダーは code,price の2列です。価格を変更した商品だけを出力します。同じ商品にカンマ区切りのYahoo!商品コードがある場合は、コードごとに1行へ分けて出力します。</p></div></div>
+      <div className="csv-note"><div className="note-icon">i</div><div><b>Yahoo! CSVについて</b><p>ヘッダーは code,price の2列です。チェックした商品を価格変更の有無に関係なく出力します。同じ商品にカンマ区切りのYahoo!商品コードがある場合は、コードごとに1行へ分けて出力します。</p></div></div>
     </main>
   </div>;
 }
