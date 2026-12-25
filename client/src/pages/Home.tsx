@@ -68,9 +68,20 @@ const calculateProduct = (p: Product, rateValue: number, recalculateExpense = tr
   };
 };
 function EditableValue({ value, onChange, className = "" }: { value: unknown; onChange: (value: string) => void; className?: string }) {
-  return <input className={`inline-input number-input ${className}`} value={value == null ? "" : String(value)} onChange={e => onChange(e.target.value)} onBlur={e => {
+  const isRate = className.includes("rate");
+  const numeric = num(value);
+  const displayValue = value == null ? "" : isRate
+    ? (numeric === null ? String(value) : `${(numeric <= 1 ? numeric * 100 : numeric).toFixed(1)}%`)
+    : (numeric === null ? String(value) : String(Math.trunc(numeric)));
+  return <input className={`inline-input number-input ${className}`} value={displayValue} onChange={e => onChange(e.target.value)} onBlur={e => {
     const raw = e.currentTarget.value.trim();
     if (!raw) return;
+    if (isRate) {
+      const hasPercent = raw.endsWith("%");
+      const parsed = Number(raw.replace(/%$/, ""));
+      if (Number.isFinite(parsed)) onChange(String(Number(((hasPercent || parsed > 1) ? parsed / 100 : parsed).toFixed(4))));
+      return;
+    }
     const parsed = Number(raw);
     if (Number.isFinite(parsed)) onChange(String(Math.trunc(parsed)));
   }} />;
@@ -150,7 +161,12 @@ export default function Home() {
       if (saved) {
         const parsed = JSON.parse(saved) as Product[];
         if (Array.isArray(parsed) && parsed.length) {
-          setProducts(parsed);
+          setProducts(parsed.map(p => {
+            const next = { ...p };
+            (["price", "originalPrice", "listPrice", "purchaseCost", "purchaseExpense", "expense", "shipping", "packing", "profit", "grossProfit"] as const)
+              .forEach(key => { const value = yen(next[key]); if (value !== null) (next as any)[key] = value; });
+            return next;
+          }));
           return;
         }
       }
